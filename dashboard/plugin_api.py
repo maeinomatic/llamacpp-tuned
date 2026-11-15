@@ -308,12 +308,14 @@ def _generate_presets() -> int:
                 keys["moe-cache-mib"] = str(_cache)
                 keys["moe-cache-cpu-share"] = "0.95"
         else:
-            w = profile.weights_bytes
+            # dense: the GGUF file size IS the GPU weight bytes (all weights
+            # resident) - the estimator's weights_bytes overcounts by >1 GiB,
+            # which forced the 9B into a crippled CPU split (17.8 vs 56.7 tok/s).
+            w = os.path.getsize(gguf)
             # dense: on CUDA a tighter reserve is validated — the 9B at full
             # VRAM / 32K / q8 ran 56.7 tok/s vs 17.8 with the conservative
             # split (3.2x, 2026-11-15). Non-CUDA keeps the safe 2 GiB.
-            _dense_reserve = int(1.2 * (1 << 30)) if _backend == "cuda" else reserve
-            if w + _dense_reserve <= vram:
+            if w + kv_per_tok * int(s["dense_ctx"]) * 0.5 + int(0.25 * (1 << 30)) <= vram:
                 keys["ctx-size"] = str(min(native_ctx, int(s["dense_ctx"])))
                 keys["cache-type-k"] = keys["cache-type-v"] = "q8_0"
                 if s.get("dense_ngram"):
