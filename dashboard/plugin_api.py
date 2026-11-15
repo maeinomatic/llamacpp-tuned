@@ -269,6 +269,7 @@ def _generate_presets() -> int:
             kv_per_tok = max(int(round(per_layer * (len(profile.layers) - n_recurrent))), 1)
         keys = {"model": str(gguf).replace("\\", "/"),
                 "flash-attn": "on", "ubatch-size": "512"}
+        _backend = (s.get("backend") or ("cuda" if _nvidia() else "cpu")).lower()
         if profile.moe:
             # experts to RAM, attention on GPU, q4 KV, lookup drafting at the
             # model's native window capped so q4 KV + buffers fit VRAM
@@ -308,7 +309,11 @@ def _generate_presets() -> int:
                 keys["moe-cache-cpu-share"] = "0.95"
         else:
             w = profile.weights_bytes
-            if w + reserve <= vram:
+            # dense: on CUDA a tighter reserve is validated — the 9B at full
+            # VRAM / 32K / q8 ran 56.7 tok/s vs 17.8 with the conservative
+            # split (3.2x, 2026-11-15). Non-CUDA keeps the safe 2 GiB.
+            _dense_reserve = int(1.2 * (1 << 30)) if _backend == "cuda" else reserve
+            if w + _dense_reserve <= vram:
                 keys["ctx-size"] = str(min(native_ctx, int(s["dense_ctx"])))
                 keys["cache-type-k"] = keys["cache-type-v"] = "q8_0"
                 if s.get("dense_ngram"):
