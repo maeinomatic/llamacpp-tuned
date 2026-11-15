@@ -53,7 +53,7 @@ PRESET = ENGINE_DIR / "presets.ini"
 LOG = ENGINE_DIR / "router.log"
 SETTINGS_FILE = Path(__file__).parent / "settings.json"
 
-PINNED_RELEASE = "b12255"
+PINNED_RELEASE = "b12387"
 ENGINE_ASSETS = {  # (system, nvidia?) -> release asset name
     ("Windows", True): "llama-{tag}-bin-win-cuda-12.4-x64.zip",
     ("Windows", False): "llama-{tag}-bin-win-vulkan-x64.zip",
