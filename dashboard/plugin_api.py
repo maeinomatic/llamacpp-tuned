@@ -319,7 +319,7 @@ def _generate_presets() -> int:
             # rungs (9B@64K: 385 MiB, 4B@128K: 702 MiB). The flat 0.7 covers
             # both measured points and correctly rejects the 4B@192K that
             # thrashed to 8.4 tok/s.
-            w = int(0.9 * os.path.getsize(gguf)) + int(1.0 * (1 << 30))
+            w = int(0.9 * os.path.getsize(gguf))
             native = profile.n_ctx_train or 65536
             floor = 65536
             rungs = sorted({r for r in (65536, 98304, 131072, 196608, 262144)
@@ -328,11 +328,13 @@ def _generate_presets() -> int:
             # ~1 GiB at the 256K rung (validated: the 4B at 192K with a flat
             # 0.25 GiB allowance "fit" and thrashed to 8.4 tok/s).
             def _compute_for(ctx_rung):
-                return int((0.25 + 1.0 * (ctx_rung / 262144.0)) * (1 << 30))
+                # measured (b12387): 9B@64K 385 MiB, 4B@128K 702 MiB,
+                # 4B@192K 1023 MiB -> linear in ctx
+                return int((0.15 + 1.08 * (ctx_rung / 262144.0)) * (1 << 30))
             pick = None
             for mult, ctype in ((0.5, "q8_0"), (0.25, "q4_0")):
                 fits = [r for r in rungs
-                        if kv_per_tok * r * mult <= vram - w]
+                        if kv_per_tok * r * mult + _compute_for(r) <= vram - w]
                 if fits:
                     pick = (max(fits), ctype)
                     break
