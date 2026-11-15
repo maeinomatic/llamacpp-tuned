@@ -314,19 +314,22 @@ def _generate_presets() -> int:
             # from Hermes' own rungs (64K floor upward), q8 KV preferred and
             # q4 KV as the fallback that reaches the floor on tight fits.
             w = os.path.getsize(gguf)
-            compute = int(0.25 * (1 << 30))
-            avail = vram - w - compute
             native = profile.n_ctx_train or 65536
             floor = 65536
             rungs = sorted({r for r in (65536, 98304, 131072, 196608, 262144)
                             if r <= native}) or [min(65536, native)]
+            # CUDA compute buffers grow with context: ~0.25 GiB base plus
+            # ~1 GiB at the 256K rung (validated: the 4B at 192K with a flat
+            # 0.25 GiB allowance "fit" and thrashed to 8.4 tok/s).
+            def _compute_for(ctx_rung):
+                return int((0.25 + 1.0 * (ctx_rung / 262144.0)) * (1 << 30))
             pick = None
-            if avail > 0:
-                for mult, ctype in ((0.5, "q8_0"), (0.25, "q4_0")):
-                    fits = [r for r in rungs if kv_per_tok * r * mult <= avail]
-                    if fits:
-                        pick = (max(fits), ctype)
-                        break
+            for mult, ctype in ((0.5, "q8_0"), (0.25, "q4_0")):
+                fits = [r for r in rungs
+                        if kv_per_tok * r * mult + _compute_for(r) <= vram - w]
+                if fits:
+                    pick = (max(fits), ctype)
+                    break
             if pick and pick[0] >= floor:
                 ctx, ctype = pick
                 keys["ctx-size"] = str(ctx)
