@@ -313,7 +313,13 @@ def _generate_presets() -> int:
             # 9B into a crippled 8K split: 17.8 vs 56.7 tok/s). Window picked
             # from Hermes' own rungs (64K floor upward), q8 KV preferred and
             # q4 KV as the fallback that reaches the floor on tight fits.
-            w = os.path.getsize(gguf)
+            # measured calibration (b12387, llama.cpp buffer reports):
+            # GPU-side model bytes ~= 0.9x GGUF size (a CUDA_Host slice stays
+            # resident), and compute buffers are ~0.7 GiB across the dense
+            # rungs (9B@64K: 385 MiB, 4B@128K: 702 MiB). The flat 0.7 covers
+            # both measured points and correctly rejects the 4B@192K that
+            # thrashed to 8.4 tok/s.
+            w = int(0.9 * os.path.getsize(gguf)) + int(1.0 * (1 << 30))
             native = profile.n_ctx_train or 65536
             floor = 65536
             rungs = sorted({r for r in (65536, 98304, 131072, 196608, 262144)
@@ -326,7 +332,7 @@ def _generate_presets() -> int:
             pick = None
             for mult, ctype in ((0.5, "q8_0"), (0.25, "q4_0")):
                 fits = [r for r in rungs
-                        if kv_per_tok * r * mult + _compute_for(r) <= vram - w]
+                        if kv_per_tok * r * mult <= vram - w]
                 if fits:
                     pick = (max(fits), ctype)
                     break
