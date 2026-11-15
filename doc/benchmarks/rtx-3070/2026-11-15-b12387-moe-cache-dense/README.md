@@ -57,7 +57,7 @@ Decode tok/s, pure generation. b12255 references from the 2026-11-13/14 sweeps.
 | Model | Old preset | New preset | Decode | KV/VRAM fit |
 |---|---|---|---|---|
 | 9B | 8K ctx, partial FFN→CPU split | 65,536 ctx, q4_0 KV, full residency | **67.0** (was 17.8) | llama.cpp fit: projected 5781 MiB used, 1331 MiB spare |
-| 4B | 32K ctx, no drafting | 196,608 ctx, q8_0 KV, drafting | 89.8 base / 200 with drafting on reuse-heavy text | loads within VRAM |
+| 4B | 32K ctx, no drafting | 131,072 ctx, q8_0 KV, drafting | 235.8 with drafting on reuse-heavy text | first attempt at 196,608 ctx loaded but thrashed to 8.4 tok/s (compute buffers grow with ctx); preset moved to 128K — llama.cpp fit: 5652 MiB used, 1460 MiB spare |
 
 ### Noise characterization
 
@@ -79,6 +79,6 @@ Decode tok/s, pure generation. b12255 references from the 2026-11-13/14 sweeps.
 - b12387 is performance-neutral to slightly positive vs b12255 on all six staged models; adopted as `PINNED_RELEASE` with the full b12255 engine retained for rollback.
 - All presets kept: q4_0 KV + measured per-model cache sizes (35B/Coder 2560, Sakura 2048, 80B 1536 MiB) remain optimal on b12387.
 - **f8_e4m3 KV is not adopted**: at 256K windows the doubled KV bytes force cache cuts that cost more than FP8 gains (35B −13%, Sakura cannot fit, 80B −7%); only Coder-30B at 87K is speed-neutral (potential quality gain, unmeasured).
-- Dense models were the real win of this round: the 9B preset moved from a crippled 8K CPU split (17.8 tok/s) to a 64K full-residency q4 config (67.0 tok/s, 3.8×), and the 4B got a 192K window (was 32K) plus drafting.
+- Dense models were the real win of this round: the 9B preset moved from a crippled 8K CPU split (17.8 tok/s) to a 64K full-residency q4 config (67.0 tok/s, 3.8×), and the 4B got a 128K window (was 32K) with drafting (235.8 tok/s reuse-heavy). A 192K window on the 4B loaded but thrashed to 8.4 tok/s — dense rung selection now reserves compute buffers that scale with context.
 - Drafting on the tuner's repetitive prompt inflates dense numbers (4B 200 tok/s is reuse-heavy, not novel-chat); novel-chat drafting remains ~neutral per the 2026-11-10 findings.
 - Untested / not estimated: Legion Go 2 (AMD) — dense reserve and cache changes are CUDA-gated; speculative-drafting acceptance rates on b12387; long-session quality effects of f8_e4m3 on Coder-30B.
