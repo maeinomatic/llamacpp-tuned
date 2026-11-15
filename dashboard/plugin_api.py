@@ -65,7 +65,7 @@ GUARD_SETTING = "local_guard_fix"
 LEGACY_GUARD_SETTING = "local_write_guard_bypass"   # same opt-in under its old name
 
 DEFAULTS = {"port": 8080, "idle_unload_s": 900, "poll_s": 60,
-            "moe_ctx_cap": 262144, "dense_ctx": 32768,
+            "moe_ctx_cap": 262144, "dense_ctx": 131072,
             # Opt-in fix (chip toggle), OFF by default. While a write_file/patch call
             # from a session on one of the staged local models is executing, the
             # plugin rebinds the guard's snapshot helper to a version that takes ONE
@@ -308,21 +308,43 @@ def _generate_presets() -> int:
                 keys["moe-cache-mib"] = str(_cache)
                 keys["moe-cache-cpu-share"] = "0.95"
         else:
-            # dense: the GGUF file size IS the GPU weight bytes (all weights
-            # resident) - the estimator's weights_bytes overcounts by >1 GiB,
-            # which forced the 9B into a crippled CPU split (17.8 vs 56.7 tok/s).
+            # dense: all weights resident, and the GGUF file size IS the GPU
+            # weight bytes (the estimator overcounts >1 GiB, which forced the
+            # 9B into a crippled 8K split: 17.8 vs 56.7 tok/s). Window picked
+            # from Hermes' own rungs (64K floor upward), q8 KV preferred and
+            # q4 KV as the fallback that reaches the floor on tight fits.
             w = os.path.getsize(gguf)
-            # dense: on CUDA a tighter reserve is validated — the 9B at full
-            # VRAM / 32K / q8 ran 56.7 tok/s vs 17.8 with the conservative
-            # split (3.2x, 2026-11-15). Non-CUDA keeps the safe 2 GiB.
-            if w + kv_per_tok * int(s["dense_ctx"]) * 0.5 + int(0.25 * (1 << 30)) <= vram:
-                keys["ctx-size"] = str(min(native_ctx, int(s["dense_ctx"])))
+            compute = int(0.25 * (1 << 30))
+            avail = vram - w - compute
+            native = profile.n_ctx_train or 65536
+            floor = 65536
+            rungs = sorted({r for r in (65536, 98304, 131072, 196608, 262144)
+                            if r <= native}) or [min(65536, native)]
+            pick = None
+            if avail > 0:
+                for mult, ctype in ((0.5, "q8_0"), (0.25, "q4_0")):
+                    fits = [r for r in rungs if kv_per_tok * r * mult <= avail]
+                    if fits:
+                        pick = (max(fits), ctype)
+                        break
+            if pick and pick[0] >= floor:
+                ctx, ctype = pick
+                keys["ctx-size"] = str(ctx)
+                keys["cache-type-k"] = keys["cache-type-v"] = ctype
+            else:
+                # not enough VRAM for the floor at full residency: split the
+                # FFN to CPU and take the largest window the KV budget allows
+                keys["override-tensor"] = r"blk\.\d+\.ffn_.*\.weight=CPU"
                 keys["cache-type-k"] = keys["cache-type-v"] = "q8_0"
-                if s.get("dense_ngram"):
-                    keys["spec-type"] = "ngram-mod"
-                    keys["spec-ngram-mod-n-max"] = "16"
-                    keys["spec-ngram-mod-n-min"] = "2"
-                    keys["spec-ngram-mod-n-match"] = "24"
+                keys["load-mode"] = "none"
+                budget_kv = max(vram - reserve - w, 256 << 20)
+                ctx = min(native, int(s["dense_ctx"]), int(budget_kv // kv_per_tok))
+                keys["ctx-size"] = str(max(ctx, 4096))
+            if s.get("dense_ngram"):
+                keys["spec-type"] = "ngram-mod"
+                keys["spec-ngram-mod-n-max"] = "16"
+                keys["spec-ngram-mod-n-min"] = "2"
+                keys["spec-ngram-mod-n-match"] = "24"
             else:
                 # dense too big: FFN layers to CPU (attention split), q8 KV
                 keys["override-tensor"] = r"blk\.\d+\.ffn_.*\.weight=CPU"
